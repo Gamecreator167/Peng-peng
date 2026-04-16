@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FPS Mobile Pro</title>
+
+<style>
+body { margin:0; overflow:hidden; background:black; touch-action:none; }
+
+#hud {
+  position:absolute; top:10px; left:10px;
+  color:white; font-family:Arial;
+}
+
+#hit {
+  position:absolute;
+  top:50%; left:50%;
+  transform:translate(-50%,-50%);
+  color:red;
+  font-size:30px;
+  display:none;
+}
+
+.btn {
+  position:absolute;
+  width:70px; height:70px;
+  border-radius:50%;
+  background:rgba(255,255,255,0.2);
+}
+
+#shoot { right:20px; bottom:20px; }
+#reload { right:100px; bottom:20px; }
+#grenade { right:60px; bottom:110px; }
+#switch { right:150px; bottom:100px; }
+
+#joy {
+  position:absolute;
+  left:20px; bottom:20px;
+  width:100px; height:100px;
+  background:rgba(255,255,255,0.1);
+  border-radius:50%;
+}
+
+#stick {
+  width:40px; height:40px;
+  background:white;
+  border-radius:50%;
+  position:relative;
+  top:30px; left:30px;
+}
+</style>
+</head>
+
+<body>
+
+<div id="hud"></div>
+<div id="hit">✖</div>
+
+<div id="joy"><div id="stick"></div></div>
+<div id="shoot" class="btn"></div>
+<div id="reload" class="btn"></div>
+<div id="grenade" class="btn"></div>
+<div id="switch" class="btn"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.152.2/build/three.min.js"></script>
+
+<script>
+// SETUP
+let scene=new THREE.Scene();
+let camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.1,1000);
+let renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xffffff,0x444444));
+
+// FLOOR
+let floor=new THREE.Mesh(
+ new THREE.PlaneGeometry(200,200),
+ new THREE.MeshBasicMaterial({color:0x222222})
+);
+floor.rotation.x=-Math.PI/2;
+scene.add(floor);
+
+camera.position.y=1.8;
+
+// 🔫 WAFFE (sichtbar)
+let gun = new THREE.Mesh(
+ new THREE.BoxGeometry(0.3,0.2,1),
+ new THREE.MeshBasicMaterial({color:0x111111})
+);
+gun.position.set(0.3,-0.3,-1);
+camera.add(gun);
+scene.add(camera);
+
+// PLAYER + WAFFEN
+let weapons={
+ pistol:{max:12,ammo:12,reserve:36,cd:20,damage:25},
+ rifle:{max:30,ammo:30,reserve:90,cd:8,damage:40}
+};
+
+let current="rifle";
+
+let player={
+ hp:100,
+ cooldown:0
+};
+
+// 🏠 MAP (Wände)
+function createWall(x,z){
+ let wall=new THREE.Mesh(
+  new THREE.BoxGeometry(5,3,1),
+  new THREE.MeshBasicMaterial({color:0x555555})
+ );
+ wall.position.set(x,1.5,z);
+ scene.add(wall);
+}
+
+createWall(5,5);
+createWall(-5,10);
+createWall(10,-5);
+createWall(-10,-10);
+
+// ENEMIES
+let enemies=[];
+
+function spawnEnemy(){
+ let e=new THREE.Mesh(
+  new THREE.BoxGeometry(1,2,1),
+  new THREE.MeshBasicMaterial({color:0xff0000})
+ );
+ e.position.set(Math.random()*40-20,1,Math.random()*40-20);
+ e.hp=100;
+ e.shootTimer=0;
+ scene.add(e);
+ enemies.push(e);
+}
+
+for(let i=0;i<5;i++) spawnEnemy();
+
+// JOYSTICK
+let joyActive=false,joyX=0,joyY=0;
+let joy=document.getElementById("joy");
+let stick=document.getElementById("stick");
+
+joy.ontouchstart=()=>joyActive=true;
+joy.ontouchend=()=>{
+ joyActive=false; joyX=0; joyY=0;
+ stick.style.left="30px"; stick.style.top="30px";
+};
+
+joy.ontouchmove=e=>{
+ let r=joy.getBoundingClientRect();
+ let x=e.touches[0].clientX-r.left-50;
+ let y=e.touches[0].clientY-r.top-50;
+ joyX=x/50; joyY=y/50;
+ stick.style.left=(30+x*0.5)+"px";
+ stick.style.top=(30+y*0.5)+"px";
+};
+
+// LOOK
+let last=null;
+document.ontouchmove=e=>{
+ if(e.touches.length==1 && !joyActive){
+  if(last){
+   let dx=e.touches[0].clientX-last.x;
+   let dy=e.touches[0].clientY-last.y;
+   camera.rotation.y-=dx*0.005;
+   camera.rotation.x-=dy*0.005;
+  }
+  last={x:e.touches[0].clientX,y:e.touches[0].clientY};
+ }
+};
+
+// 🔫 SHOOT
+document.getElementById("shoot").ontouchstart=()=>{
+ let w=weapons[current];
+ if(player.cooldown>0||w.ammo<=0) return;
+
+ w.ammo--;
+ player.cooldown=w.cd;
+
+ // recoil
+ gun.position.z = -0.8;
+ setTimeout(()=> gun.position.z = -1, 50);
+
+ let spread=(Math.random()-0.5)*0.03;
+
+ let ray=new THREE.Raycaster();
+ ray.setFromCamera(new THREE.Vector2(spread,spread),camera);
+
+ let hits=ray.intersectObjects(enemies);
+
+ if(hits.length>0){
+  let e=hits[0].object;
+  e.hp-=w.damage;
+
+  document.getElementById("hit").style.display="block";
+  setTimeout(()=>document.getElementById("hit").style.display="none",100);
+
+  if(e.hp<=0){
+   scene.remove(e);
+   enemies.splice(enemies.indexOf(e),1);
+   spawnEnemy();
+  }
+ }
+};
+
+// RELOAD
+document.getElementById("reload").ontouchstart=()=>{
+ let w=weapons[current];
+ let need=w.max-w.ammo;
+ let take=Math.min(need,w.reserve);
+ w.ammo+=take;
+ w.reserve-=take;
+};
+
+// SWITCH
+document.getElementById("switch").ontouchstart=()=>{
+ current = current==="rifle" ? "pistol" : "rifle";
+};
+
+// GRENADE
+document.getElementById("grenade").ontouchstart=()=>{
+ enemies.forEach(e=>{
+  let d=camera.position.distanceTo(e.position);
+  if(d<6){
+   e.hp-=100;
+   if(e.hp<=0){
+    scene.remove(e);
+    enemies.splice(enemies.indexOf(e),1);
+    spawnEnemy();
+   }
+  }
+ });
+};
+
+// 🚶 MOVE + einfache Kollision
+function move(){
+ let nextX = camera.position.x;
+ let nextZ = camera.position.z;
+
+ nextX += Math.sin(camera.rotation.y)*joyY*0.15;
+ nextZ += Math.cos(camera.rotation.y)*joyY*0.15;
+
+ nextX += Math.cos(camera.rotation.y)*joyX*0.15;
+ nextZ -= Math.sin(camera.rotation.y)*joyX*0.15;
+
+ if(Math.abs(nextX)<50) camera.position.x = nextX;
+ if(Math.abs(nextZ)<50) camera.position.z = nextZ;
+}
+
+// 🤖 ENEMY AI
+function enemyAI(){
+ enemies.forEach(e=>{
+  let dx=camera.position.x-e.position.x;
+  let dz=camera.position.z-e.position.z;
+  let dist=Math.sqrt(dx*dx+dz*dz);
+
+  if(dist>8){
+   e.position.x+=dx/dist*0.03;
+   e.position.z+=dz/dist*0.03;
+  } 
+  else if(dist<5){
+   e.position.x-=dx/dist*0.02;
+   e.position.z-=dz/dist*0.02;
+  } 
+  else {
+   e.shootTimer++;
+   if(e.shootTimer>50){
+    player.hp-=5;
+    e.shootTimer=0;
+   }
+  }
+ });
+}
+
+// HUD
+function hud(){
+ let w=weapons[current];
+ document.getElementById("hud").innerText =
+ `HP:${Math.floor(player.hp)} | ${current} ${w.ammo}/${w.reserve}`;
+}
+
+// LOOP
+function animate(){
+ requestAnimationFrame(animate);
+
+ if(player.hp<=0){
+  alert("Game Over");
+  location.reload();
+ }
+
+ if(player.cooldown>0) player.cooldown--;
+
+ move();
+ enemyAI();
+ hud();
+
+ renderer.render(scene,camera);
+}
+animate();
+</script>
+
+</body>
+</html>
